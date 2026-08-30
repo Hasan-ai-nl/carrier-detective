@@ -86,7 +86,7 @@ from curl_cffi import requests as cc_requests
 # `CurlError`). We classify by exception message + type-name instead of by
 # class.
 from bs4 import BeautifulSoup
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from wappalyzer import analyze
 
@@ -252,6 +252,10 @@ CURL_IMPERSONATIONS = ("chrome131", "safari17_0")
 CURL_TIMEOUT = 10
 
 DB_PATH = os.path.abspath("scans.db")
+
+# Upper bound for the `limit` query param on GET /scans: caps how many rows a
+# single request may read from the database and serialize.
+MAX_SCANS_LIMIT = 200
 
 
 def _score_path(path: str) -> int:
@@ -776,11 +780,21 @@ async def scan(req: Request):
 
 
 @app.get("/scans")
-def scans_list():
+def scans_list(
+    limit: int = Query(20, ge=1, le=MAX_SCANS_LIMIT),
+    offset: int = Query(0, ge=0),
+):
+    """Return the most recent scans, newest first.
+
+    `limit` caps the number of rows returned (1..MAX_SCANS_LIMIT, default 20);
+    `offset` skips that many rows counted from the newest (default 0).
+    Non-integer or out-of-range values are rejected by FastAPI with HTTP 422.
+    """
     try:
         conn = _db()
         rows = conn.execute(
-            "SELECT id, shop, scanned_at, result_json FROM scans ORDER BY id DESC LIMIT 20"
+            "SELECT id, shop, scanned_at, result_json FROM scans ORDER BY id DESC LIMIT ? OFFSET ?",
+            (limit, offset),
         ).fetchall()
         conn.close()
     except Exception as e:
